@@ -43,6 +43,7 @@ def choose(col, label, default):
     return st.selectbox(label, values, index=index, format_func=lambda v: AR.get(v, v))
 
 st.title("🚗 شدة الحوادث المرورية")
+st.caption("إعداد:خلود السعدي")
 st.write("اختر ظروف الحادث لمعرفة مستوى الشدة المتوقع، للمساعدة في التخطيط.")
 
 inputs = {
