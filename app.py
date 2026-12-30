@@ -43,14 +43,28 @@ def choose(col, label, default):
     index = values.index(default) if default in values else 0
     return st.selectbox(label, values, index=index, format_func=lambda v: AR.get(v, v))
 
+def hour_label(h):
+    return f"{h:02d}:00"
+
+def risk_scores(cases):
+    """درجة كل حالة = مجموع درجتي الإصابة الخطيرة والمميتة (من 100)."""
+    data = pd.DataFrame(cases)[columns]
+    proba = pd.DataFrame(model.predict_proba(data), columns=model.classes_)
+    return (proba["Serious Injury"] + proba["Fatal injury"]) * 100
+
+def light_for_hour(hour, chosen):
+    """افتراض: النهار من 6 صباحًا إلى 6 مساءً."""
+    if 6 <= hour < 18:
+        return "Daylight"
+    return "Darkness - lights lit" if chosen == "Daylight" else chosen
+
 st.title("🚗 شدة الحوادث المرورية")
 st.caption("إعداد: خلود السعدي")
 st.write("اختر ظروف الحادث لمعرفة مستوى الشدة المتوقع، للمساعدة في التخطيط.")
 
 inputs = {
     "Day_of_week": choose("Day_of_week", "اليوم", "Sunday"),
-    "Hour": st.selectbox("الساعة", list(range(24)), index=17,
-                         format_func=lambda h: f"{h:02d}:00"),
+    "Hour": st.selectbox("الساعة", list(range(24)), index=17, format_func=hour_label),
     "Age_band_of_driver": choose("Age_band_of_driver", "عمر السائق", "18-30"),
     "Driving_experience": choose("Driving_experience", "خبرة السائق", "2-5yr"),
     "Types_of_Junction": choose("Types_of_Junction", "نوع التقاطع", "No junction"),
@@ -59,6 +73,7 @@ inputs = {
     "Weather_conditions": choose("Weather_conditions", "الطقس", "Normal"),
 }
 
+# ===== النتيجة الأساسية =====
 if st.button("اعرض النتيجة", type="primary"):
     row = pd.DataFrame([inputs])[columns]
     prediction = model.predict(row)[0]
@@ -77,24 +92,52 @@ if st.button("اعرض النتيجة", type="primary"):
         st.progress(float(scores[name]))
     st.caption("هذه درجات من الموديل للمقارنة، وليست احتمالات حقيقية لوقوع الإصابة.")
 
-# ===== الإضافة: ساعات الأولوية =====
+# ===== ساعات الأولوية =====
 st.subheader("⏰ ساعات الأولوية")
-st.write("يقارن الساعات الـ24 بنفس الظروف المختارة، للمساعدة في توزيع الدوريات والإسعاف.")
+st.write("يقارن الساعات الـ24، للمساعدة في توزيع الدوريات والإسعاف.")
 
 if st.button("اعرض ساعات الأولوية"):
-    # نكرر نفس الظروف 24 مرة ونغير الساعة فقط
-    day = pd.DataFrame([{**inputs, "Hour": h} for h in range(24)])[columns]
-    proba = pd.DataFrame(model.predict_proba(day), columns=model.classes_)
-    risk = (proba["Serious Injury"] + proba["Fatal injury"]) * 100
-    risk.index = [f"{h:02d}:00" for h in range(24)]
+    cases = [
+        {**inputs, "Hour": h,
+         "Light_conditions": light_for_hour(h, inputs["Light_conditions"])}
+        for h in range(24)
+    ]
+    risk = risk_scores(cases)
+    risk.index = [hour_label(h) for h in range(24)]
 
     st.write("**أعلى 3 ساعات:**")
     for hour, value in risk.nlargest(3).items():
         st.write(f"🔴 الساعة {hour} (الدرجة {value:.0f})")
     st.bar_chart(risk)
-    st.caption("الدرجة = مجموع درجتي الإصابة الخطيرة والمميتة. "
-               "هي للمقارنة بين الساعات وليست احتمالًا حقيقيًا. "
-               "الإضاءة تبقى كما اخترتها لكل الساعات.")
+    st.caption("الإضاءة تتغير مع الساعة: نهار من 6 صباحًا إلى 6 مساءً، وظلام بعدها. "
+               "الدرجة للمقارنة وليست احتمالًا حقيقيًا.")
+
+# ===== مقارنة سيناريوين =====
+st.subheader("⚖️ مقارنة سيناريوين")
+st.write("السيناريو الأول هو اختياراتك فوق. غيّر ما تريد للسيناريو الثاني.")
+
+second = dict(inputs)
+second["Hour"] = st.selectbox("الساعة (الثاني)", list(range(24)),
+                              index=inputs["Hour"], format_func=hour_label)
+second["Weather_conditions"] = choose("Weather_conditions", "الطقس (الثاني)",
+                                      inputs["Weather_conditions"])
+second["Light_conditions"] = choose("Light_conditions", "الإضاءة (الثاني)",
+                                    inputs["Light_conditions"])
+second["Road_surface_type"] = choose("Road_surface_type", "سطح الطريق (الثاني)",
+                                     inputs["Road_surface_type"])
+
+if st.button("قارن"):
+    first_risk, second_risk = risk_scores([inputs, second])
+    st.write(f"درجة الأول: {first_risk:.0f}")
+    st.write(f"درجة الثاني: {second_risk:.0f}")
+
+    if round(first_risk) == round(second_risk):
+        st.info("السيناريوان متقاربان.")
+    elif first_risk > second_risk:
+        st.error("الأولوية للسيناريو الأول.")
+    else:
+        st.error("الأولوية للسيناريو الثاني.")
+    st.caption("الدرجة للمقارنة فقط، وليست احتمالًا حقيقيًا.")
 
 st.warning(
     "⚠️ أداة مساعدة للتخطيط ولا يعتمد عليها وحدها. في الاختبار اكتشف الموديل "
