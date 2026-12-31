@@ -36,6 +36,13 @@ AR = {
     "Fatal injury": "إصابة مميتة",
 }
 
+AR_COLS = {
+    "Day_of_week": "اليوم", "Hour": "الساعة", "Age_band_of_driver": "عمر السائق",
+    "Driving_experience": "خبرة السائق", "Types_of_Junction": "نوع التقاطع",
+    "Road_surface_type": "سطح الطريق", "Light_conditions": "الإضاءة",
+    "Weather_conditions": "الطقس",
+}
+
 def choose(col, label, default):
     values = list(options[col])
     index = values.index(default) if default in values else 0
@@ -45,7 +52,7 @@ def hour_label(h):
     return f"{h:02d}:00"
 
 def risk_scores(cases):
-    """مجموع درجتي الإصابة الخطيرة والمميتة (من 100)."""
+    """درجة الشدة: مجموع درجتي الإصابة الخطيرة والمميتة (من 100)."""
     proba = pd.DataFrame(model.predict_proba(pd.DataFrame(cases)[columns]),
                          columns=model.classes_)
     return (proba["Serious Injury"] + proba["Fatal injury"]) * 100
@@ -57,8 +64,9 @@ def light_for_hour(hour, chosen):
     return "Darkness - lights lit" if chosen == "Daylight" else chosen
 
 st.title("🚗 شدة الحوادث المرورية")
-st.write("أداة تساعد موظف العمليات في المرور أو الإسعاف على تحديد متى تُرفع الجاهزية.")
+st.write("أداة تجريبية تساعد موظف المرور أو الإسعاف على مقارنة شدة الحوادث المتوقعة حسب الظروف.")
 st.caption("إعداد: خلود السعدي")
+st.info("① اختر الظروف  ② اقرأ النتيجة  ③ اختر الإجراء واحفظه")
 st.warning(
     "⚠️ أداة مساعدة للتخطيط ولا يعتمد عليها وحدها. في الاختبار اكتشف الموديل "
     "35% فقط من الحوادث المميتة و36% من الخطيرة. البيانات من أديس أبابا "
@@ -78,13 +86,19 @@ with left:
     light = choose("Light_conditions", "الإضاءة", "Daylight")
     weather = choose("Weather_conditions", "الطقس", "Normal")
 
+# الإضاءة المستخدمة في النتيجة تتبع الساعة، مثل تحليل الساعات
+fixed_light = light_for_hour(hour, light)
+if fixed_light != light:
+    st.info(f"عدّلنا الإضاءة حسب الساعة إلى: {AR.get(fixed_light, fixed_light)}")
+
 inputs = {
     "Day_of_week": day, "Hour": hour, "Age_band_of_driver": age,
     "Driving_experience": experience, "Types_of_Junction": junction,
-    "Road_surface_type": surface, "Light_conditions": light,
+    "Road_surface_type": surface, "Light_conditions": fixed_light,
     "Weather_conditions": weather,
 }
 
+# نمرر اختيار المستخدم الأصلي حتى يبقى نوع الظلام في ساعات الليل
 risk = risk_scores([
     {**inputs, "Hour": h, "Light_conditions": light_for_hour(h, light)}
     for h in range(24)
@@ -92,32 +106,48 @@ risk = risk_scores([
 
 st.subheader("2. النتيجة والقرار")
 result_tab, hours_tab, shift_tab, compare_tab = st.tabs(
-    ["🎯 النتيجة", "⏰ ساعات الأولوية", "🗓️ خطة المناوبة", "⚖️ مقارنة"])
+    ["🎯 النتيجة", "⏰ ساعات الشدة", "🗓️ شدة الورديات", "⚖️ مقارنة"])
 
 with result_tab:
     row = pd.DataFrame([inputs])[columns]
     prediction = model.predict(row)[0]
     scores = dict(zip(model.classes_, model.predict_proba(row)[0]))
     if prediction == "Slight Injury":
-        st.success("الترجيح: إصابة بسيطة. القرار: استعداد معتاد ولا تقلله.")
+        st.success("الترجيح: إصابة بسيطة. القرار: استعداد معتاد، "
+                   "ولا تعتبرها ضمانًا أن الحادث بسيط.")
     elif prediction == "Serious Injury":
         st.warning("الترجيح: إصابة خطيرة. القرار: ارفع جاهزية الإسعاف.")
     else:
-        st.error("الترجيح: إصابة مميتة. القرار: أعط هذه الظروف أولوية عالية.")
+        st.error("الترجيح: إصابة مميتة. القرار: أعطِ هذه الظروف أولوية عالية.")
+    st.metric("درجة الشدة (من 100)", f"{risk_scores([inputs]).iloc[0]:.0f}")
+    st.caption("مجموع درجتي الخطيرة والمميتة. تستخدم لمقارنة الظروف.")
     st.write("**درجة الموديل لكل فئة:**")
     for name in ["Slight Injury", "Serious Injury", "Fatal injury"]:
         st.write(f"{AR[name]}: {scores[name] * 100:.0f}%")
         st.progress(float(scores[name]))
     st.caption("درجات للمقارنة، وليست احتمالات حقيقية لوقوع الإصابة.")
 
+    st.subheader("3. اختر الإجراء")
+    actions = ["استعداد معتاد", "تنبيه أقرب فرقة إسعاف", "رفع جاهزية الإسعاف"]
+    suggested = {"Slight Injury": 0, "Serious Injury": 2, "Fatal injury": 2}[prediction]
+    choice = st.radio(f"المقترح: {actions[suggested]}", actions, index=suggested)
+    reason = st.text_input("سبب اختيارك (اختياري)")
+    record = pd.DataFrame([{
+        **{AR_COLS[k]: hour_label(v) if k == "Hour" else AR.get(v, v)
+           for k, v in inputs.items()},
+        "المقترح": actions[suggested], "القرار": choice, "السبب": reason,
+    }])
+    st.download_button("⬇️ حفظ القرار", record.to_csv(index=False).encode("utf-8-sig"),
+                       "decision.csv", "text/csv")
+
 with hours_tab:
-    st.write("**أعلى 3 ساعات:**")
+    st.write("**أعلى 3 ساعات في درجة الشدة:**")
     for h, value in risk.nlargest(3).items():
         st.write(f"🔴 الساعة {hour_label(h)} (الدرجة {value:.0f})")
     chart = risk.copy()
     chart.index = [hour_label(h) for h in range(24)]
     st.bar_chart(chart)
-    st.caption("الترتيب حسب شدة الحادث إذا وقع، وليس حسب عدد الحوادث. "
+    st.caption("الترتيب حسب شدة الحادث إذا وقع، وليس حسب عدد الحوادث أو احتمال وقوعها. "
                "النهار من 6 صباحًا إلى 6 مساءً.")
 
 with shift_tab:
@@ -133,15 +163,16 @@ with shift_tab:
     ]).sort_values("متوسط الدرجة", ascending=False)
     gap = plan["متوسط الدرجة"].max() - plan["متوسط الدرجة"].min()
     plan["متوسط الدرجة"] = plan["متوسط الدرجة"].round().astype(int)
-    plan.insert(0, "الأولوية", [1, 2, 3])
+    plan.insert(0, "ترتيب الشدة", [1, 2, 3])
 
     if gap < 2:
-        st.info("الفروق بين الورديات صغيرة، لا تغيّر التوزيع بناءً عليها وحدها.")
+        st.info("الفروق في الشدة بين الورديات صغيرة، لا تغيّر التوزيع بناءً عليها.")
     else:
-        st.error(f"ابدأ بتعزيز الوردية {plan.iloc[0]['الوردية']}.")
+        st.warning(f"أعلى درجة شدة في الوردية {plan.iloc[0]['الوردية']}. "
+                   "راجع عدد البلاغات قبل توزيع الإسعاف.")
     st.dataframe(plan, hide_index=True)
-    st.download_button("⬇️ تنزيل الخطة", plan.to_csv(index=False).encode("utf-8-sig"),
-                       "shift_plan.csv", "text/csv")
+    st.download_button("⬇️ تنزيل الجدول", plan.to_csv(index=False).encode("utf-8-sig"),
+                       "shift_severity.csv", "text/csv")
 
 with compare_tab:
     st.write("السيناريو الأول هو اختياراتك فوق. غيّر ما تريد للثاني.")
@@ -151,11 +182,15 @@ with compare_tab:
     second["Weather_conditions"] = choose("Weather_conditions", "الطقس (الثاني)", weather)
     second["Light_conditions"] = choose("Light_conditions", "الإضاءة (الثاني)", light)
     second["Road_surface_type"] = choose("Road_surface_type", "سطح الطريق (الثاني)", surface)
+    second_light = light_for_hour(second["Hour"], second["Light_conditions"])
+    if second_light != second["Light_conditions"]:
+        st.info(f"عدّلنا إضاءة الثاني حسب الساعة إلى: {AR.get(second_light, second_light)}")
+        second["Light_conditions"] = second_light
     first_risk, second_risk = risk_scores([inputs, second])
-    st.write(f"درجة الأول: {first_risk:.0f} | درجة الثاني: {second_risk:.0f}")
+    st.write(f"درجة شدة الأول: {first_risk:.0f} | درجة شدة الثاني: {second_risk:.0f}")
     if round(first_risk) == round(second_risk):
         st.info("السيناريوان متقاربان.")
     elif first_risk > second_risk:
-        st.error("الأولوية للسيناريو الأول.")
+        st.error("درجة الشدة أعلى في السيناريو الأول.")
     else:
-        st.error("الأولوية للسيناريو الثاني.")
+        st.error("درجة الشدة أعلى في السيناريو الثاني.")
