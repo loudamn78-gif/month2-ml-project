@@ -106,7 +106,7 @@ risk = risk_scores([
 
 st.subheader("2. النتيجة والقرار")
 result_tab, hours_tab, shift_tab, compare_tab = st.tabs(
-    ["🎯 النتيجة", "⏰ ساعات الشدة", "🗓️ شدة الورديات", "⚖️ مقارنة"])
+    ["🎯 النتيجة", "⏰ ساعات الأولوية", "🗓️ شدة الورديات", "⚖️ مقارنة"])
 
 with result_tab:
     row = pd.DataFrame([inputs])[columns]
@@ -121,6 +121,7 @@ with result_tab:
         st.error("الترجيح: إصابة مميتة. القرار: أعطِ هذه الظروف أولوية عالية.")
     st.metric("درجة الشدة (من 100)", f"{risk_scores([inputs]).iloc[0]:.0f}")
     st.caption("مجموع درجتي الخطيرة والمميتة. تستخدم لمقارنة الظروف.")
+    st.caption("الترجيح هو الفئة الأعلى لوحدها، فممكن يكون «بسيطة» ودرجة الشدة مرتفعة.")
     st.write("**درجة الموديل لكل فئة:**")
     for name in ["Slight Injury", "Serious Injury", "Fatal injury"]:
         st.write(f"{AR[name]}: {scores[name] * 100:.0f}%")
