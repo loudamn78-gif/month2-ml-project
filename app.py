@@ -106,7 +106,7 @@ risk = risk_scores([
 
 st.subheader("2. النتيجة والقرار")
 result_tab, hours_tab, shift_tab, compare_tab = st.tabs(
-    ["🎯 النتيجة", "⏰ ساعات الأولوية", "🗓️ شدة الورديات", "⚖️ مقارنة"])
+    ["🎯 النتيجة", "⏰ ساعات الأولوية", "🗓️ الشدة حسب المناوبة", "⚖️ مقارنة"])
 
 with result_tab:
     row = pd.DataFrame([inputs])[columns]
